@@ -20,6 +20,7 @@ defaults:
 env:
   EFI_DIR: EFI
   OC_DIR: OC
+  OC_VERSION: ""
   DRIVERS_KEEP: >
     AudioDxe.efi
     OpenCanopy.efi
@@ -34,7 +35,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Install dependencies
         run: |
@@ -49,11 +50,12 @@ jobs:
           set -euo pipefail
 
           VERSION="${{ inputs.opencore_version || 'latest' }}"
+          BASE_API="https://github.com"
 
           if [ "$VERSION" = "latest" ]; then
-            API_URL="https://github.com"
+            API_URL="${BASE_API}/latest"
           else
-            API_URL="https://github.com"
+            API_URL="${BASE_API}/tags/${VERSION}"
           fi
 
           RELEASE_JSON=$(curl -fsSL \
@@ -127,14 +129,14 @@ jobs:
           zip -r EFI.zip "$EFI_DIR"
 
       - name: Upload EFI artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: NUC8i7HVK-EFI
           path: EFI.zip
 
       - name: Create GitHub Release
         if: github.event_name != 'pull_request'
-        uses: svenstaro/upload-release-action@v2
+        uses: svenstaro/upload-release-action@2.11.5
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
           file: EFI.zip
