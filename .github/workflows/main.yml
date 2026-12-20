@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       opencore_version:
-        description: "latest"
+        description: "OpenCore version (e.g., 1.0.8 or latest)"
         required: false
         default: "latest"
 
@@ -20,7 +20,6 @@ defaults:
 env:
   EFI_DIR: EFI
   OC_DIR: OC
-  ACPI_FILE: SSDT-NUC8i7HVK.aml
   DRIVERS_KEEP: >
     AudioDxe.efi
     OpenCanopy.efi
@@ -28,14 +27,14 @@ env:
     ToggleSipEntry.efi
     ResetNvramEntry.efi
     HfsPlus.efi
-   
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@v4
 
       - name: Install dependencies
         run: |
@@ -44,36 +43,45 @@ jobs:
           sudo apt-get install -y jq
 
       - name: Resolve OpenCore release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
 
           VERSION="${{ inputs.opencore_version || 'latest' }}"
 
           if [ "$VERSION" = "latest" ]; then
-            API_URL="https://api.github.com/repos/acidanthera/OpenCorePkg/releases/latest"
+            API_URL="https://github.com"
           else
-            API_URL="https://api.github.com/repos/acidanthera/OpenCorePkg/releases/tags/$VERSION"
+            API_URL="https://github.com"
           fi
 
-          DOWNLOAD_URL=$(curl -fsSL "$API_URL" \
-            | jq -r '.assets[] | select(.name | test("RELEASE.*zip")) | .browser_download_url')
+          RELEASE_JSON=$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "$API_URL")
+
+          DOWNLOAD_URL=$(echo "$RELEASE_JSON" \
+            | jq -r '.assets[] | select(.name | test("RELEASE.*\\.zip$")) | .browser_download_url')
+
+          TAG_NAME=$(echo "$RELEASE_JSON" | jq -r '.tag_name')
 
           if [ -z "$DOWNLOAD_URL" ] || [ "$DOWNLOAD_URL" = "null" ]; then
-            echo "Errore: impossibile trovare l'archivio OpenCore RELEASE"
+            echo "Error: Unable to find the OpenCore RELEASE archive"
             exit 1
           fi
 
           echo "DOWNLOAD_URL=$DOWNLOAD_URL" >> "$GITHUB_ENV"
-          echo "OC_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "OC_VERSION=$TAG_NAME" >> "$GITHUB_ENV"
 
       - name: Download and extract OpenCore
         run: |
           set -euo pipefail
-          curl -L "$DOWNLOAD_URL" -o OpenCore.zip
+          curl -fL "$DOWNLOAD_URL" -o OpenCore.zip
           unzip -q OpenCore.zip
 
           if [ ! -d X64/EFI ]; then
-            echo "Errore: cartella X64/EFI non trovata"
+            echo "Error: X64/EFI directory not found"
             exit 1
           fi
 
@@ -83,29 +91,28 @@ jobs:
         run: |
           set -euo pipefail
 
-          mkdir -p $EFI_DIR/OC/{Kexts,Drivers,ACPI}
+          mkdir -p "$EFI_DIR/OC/Kexts" "$EFI_DIR/OC/Drivers" "$EFI_DIR/OC/ACPI"
 
-          cp -R $OC_DIR/Kexts/*        $EFI_DIR/OC/Kexts/
-          cp -R $OC_DIR/Resources     $EFI_DIR/OC/
-          cp    $OC_DIR/Config.plist  $EFI_DIR/OC/
+          cp -R "$OC_DIR/Kexts/"* "$EFI_DIR/OC/Kexts/"
+          cp -R "$OC_DIR/Resources" "$EFI_DIR/OC/"
+          cp "$OC_DIR/Config.plist" "$EFI_DIR/OC/"
 
-          cp    $OC_DIR/Drivers/HfsPlus.efi \
-                $EFI_DIR/OC/Drivers/
+          if [ -f "$OC_DIR/Drivers/HfsPlus.efi" ]; then
+            cp "$OC_DIR/Drivers/HfsPlus.efi" "$EFI_DIR/OC/Drivers/"
+          fi
 
-          cp    $OC_DIR/ACPI/$ACPI_FILE \
-                $EFI_DIR/OC/ACPI/
-
-          cp    $OC_DIR/ACPI/$ACPI_TB3_FILE \
-                $EFI_DIR/OC/ACPI/
+          if ls "$OC_DIR/ACPI/"*.aml 1> /dev/null 2>&1; then
+            cp "$OC_DIR/ACPI/"*.aml "$EFI_DIR/OC/ACPI/"
+          fi
 
       - name: Cleanup OC tools and drivers
         run: |
           set -euo pipefail
 
-          rm -rf $EFI_DIR/OC/Tools/*
+          rm -rf "$EFI_DIR/OC/Tools/"*
 
           KEEP=($DRIVERS_KEEP)
-          cd $EFI_DIR/OC/Drivers
+          cd "$EFI_DIR/OC/Drivers"
 
           for file in *.efi; do
             [[ " ${KEEP[*]} " =~ " $file " ]] || rm -f "$file"
@@ -117,17 +124,17 @@ jobs:
 
       - name: Create EFI archive
         run: |
-          zip -r EFI.zip $EFI_DIR
+          zip -r EFI.zip "$EFI_DIR"
 
       - name: Upload EFI artifact
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@v4
         with:
           name: NUC8i7HVK-EFI
           path: EFI.zip
 
       - name: Create GitHub Release
         if: github.event_name != 'pull_request'
-        uses: svenstaro/upload-release-action@2.11.5
+        uses: svenstaro/upload-release-action@v2
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
           file: EFI.zip
