@@ -50,23 +50,18 @@ jobs:
           set -euo pipefail
 
           VERSION="${{ inputs.opencore_version || 'latest' }}"
-          BASE_API="https://github.com"
+          REPO="acidanthera/OpenCorePkg"
 
           if [ "$VERSION" = "latest" ]; then
-            API_URL="${BASE_API}/latest"
+            RELEASE_JSON=$(gh release view --repo "$REPO" --json tagName,assets)
           else
-            API_URL="${BASE_API}/tags/${VERSION}"
+            RELEASE_JSON=$(gh release view "$VERSION" --repo "$REPO" --json tagName,assets)
           fi
 
-          RELEASE_JSON=$(curl -fsSL \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            "$API_URL")
-
           DOWNLOAD_URL=$(echo "$RELEASE_JSON" \
-            | jq -r '.assets[] | select(.name | test("RELEASE.*\\.zip$")) | .browser_download_url')
+            | jq -r '.assets[] | select(.name | test("RELEASE.*\\.zip$")) | .url')
 
-          TAG_NAME=$(echo "$RELEASE_JSON" | jq -r '.tag_name')
+          TAG_NAME=$(echo "$RELEASE_JSON" | jq -r '.tagName')
 
           if [ -z "$DOWNLOAD_URL" ] || [ "$DOWNLOAD_URL" = "null" ]; then
             echo "Error: Unable to find the OpenCore RELEASE archive"
